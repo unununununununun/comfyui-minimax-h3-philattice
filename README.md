@@ -1,5 +1,7 @@
 # Philattice · MiniMax-H3 (MLX) for ComfyUI
 
+<p align="center"><img src="assets/philattice_logo.png" width="340" alt="Philattice"></p>
+
 **Powered by MiniMax-H3-Image**
 
 A ComfyUI custom node that runs [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) on a **16 GB
@@ -11,6 +13,8 @@ unpacked on the GPU and run in int8 (W8A8) with MLX. A 1024×1024 image takes ab
 > the United States and the Republic of Korea is not permitted.** The Acceptable Use Policy (Exhibit A of that license) applies
 > to you, and you may not use the model or its outputs to improve another AI model. Hosted services and annualized revenue
 > above USD 1 million need MiniMax's written authorization. You are responsible for what you generate.
+
+![Philattice · Standard / Light / Compact](assets/grid_readme.jpg)
 
 ## Requirements — read before installing
 
