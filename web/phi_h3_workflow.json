@@ -1,0 +1,118 @@
+{
+  "last_node_id": 2,
+  "last_link_id": 1,
+  "version": 0.4,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MiniMaxH3MLXSampler",
+      "pos": [
+        40,
+        90
+      ],
+      "size": [
+        420,
+        560
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": [
+            1
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MLXSampler"
+      },
+      "widgets_values": [
+        "a red fox sitting in a snowy pine forest at sunrise, photorealistic",
+        77,
+        "randomize",
+        "1:1  1024x1024",
+        1024,
+        1024,
+        6,
+        "int8",
+        true,
+        "Standard (7.5 bpw, 4+3)",
+        true,
+        1
+      ],
+      "title": "Philattice \u00b7 MiniMax-H3 (MLX)",
+      "color": "#1f3a5f",
+      "bgcolor": "#16263d"
+    },
+    {
+      "id": 2,
+      "type": "SaveImage",
+      "pos": [
+        490,
+        90
+      ],
+      "size": [
+        520,
+        560
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 1
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "h3mlx_fox"
+      ],
+      "title": "Result",
+      "color": "#1f3a5f",
+      "bgcolor": "#16263d"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "title": "Philattice \u00b7 MiniMax-H3 (MLX)",
+      "bounding": [
+        20,
+        20,
+        1010,
+        700
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 1.0,
+      "offset": [
+        20,
+        10
+      ]
+    },
+    "phi_version": 8
+  }
+}

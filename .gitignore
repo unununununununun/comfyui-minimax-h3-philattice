@@ -1,0 +1,10 @@
+# private build sources of the closed decoder: never publish
+decoder_build/
+**/decoder_build/
+*.cpp
+*.metal
+*.mm
+__pycache__/
+*.pyc
+.DS_Store
+_hf/

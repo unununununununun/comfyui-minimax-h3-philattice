@@ -1,0 +1,5 @@
+# Install in the same Apple-silicon, Python 3.12 environment as ComfyUI (macOS 27+; see README).
+mlx==0.32.5                # exact: the precompiled decoder is built against this version
+huggingface_hub>=0.30      # first-run model download
+diffusers>=0.43.0          # AutoencoderKLMiniMaxH3Image
+# torch, torchvision, transformers, safetensors, numpy are shared with ComfyUI (tested: torch 2.15, transformers 5.25.0).

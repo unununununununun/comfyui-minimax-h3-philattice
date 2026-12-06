@@ -1,0 +1,21 @@
+[project]
+name = "comfyui-minimax-h3-philattice"
+description = "Philattice · MiniMax-H3 (MLX): run MiniMax-H3-Image on a 16 GB Apple-silicon Mac (precompiled decoder, weights from Hugging Face)."
+version = "0.1.0"
+license = { file = "LICENSE" }
+readme = "README.md"
+authors = [{ name = "Kiryl Zmitrovich" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlx==0.32.5",
+    "huggingface_hub>=0.30",
+    "diffusers>=0.43.0",
+]
+
+[project.urls]
+Repository = "https://github.com/unununununununun/comfyui-minimax-h3-philattice"
+
+[tool.comfy]
+PublisherId = ""          # TODO: fill in your Comfy Registry publisher id before `comfy node publish`
+DisplayName = "Philattice · MiniMax-H3 (MLX)"
+Icon = ""

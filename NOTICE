@@ -1,0 +1,11 @@
+MiniMax-H3-Image is licensed under the MiniMax-H3-Image Community License Agreement, Copyright © 2026 MiniMax. All Rights Reserved.
+
+Philattice · MiniMax-H3 (MLX) is an independent project by Kiryl Zmitrovich (Philattice) and is not affiliated with or endorsed by MiniMax.
+This repository contains no MiniMax-H3-Image weights. The node downloads Philattice-quantized (modified) weights and
+the unmodified tokenizer and VAE; their use is governed by the MiniMax-H3-Image Community License Agreement
+(see LICENSE-MINIMAX-H3-IMAGE). Use in the European Union, the United Kingdom, the United States and the Republic
+of Korea is not permitted.
+
+Powered by MiniMax-H3-Image.
+
+Third-party notices: see THIRD_PARTY_NOTICES.

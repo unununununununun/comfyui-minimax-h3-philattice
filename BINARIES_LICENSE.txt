@@ -1,0 +1,15 @@
+Precompiled decoder binaries (DRAFT terms, to be confirmed by the copyright holder)
+=====================================================================================
+Files: h3mlx/_decoder/h3decoder_ext.cpython-312-darwin.so, h3mlx/_decoder/h3decoder_ext.metallib,
+       h3mlx/_decoder_lb/h3decoder_lb_ext.cpython-312-darwin.so, h3mlx/_decoder_lb/h3decoder_lb_ext.metallib
+
+Copyright (c) 2026 Kiryl Zmitrovich. All rights reserved. These files are NOT covered by the MIT license
+of the rest of this repository and no source code for them is provided.
+
+You may use and redistribute them unmodified, together with this node, for the sole purpose of
+running this node. You may not modify them, and, to the extent permitted by law, you may not
+decompile or reverse engineer them. They are provided "AS IS", without warranty of any kind.
+
+They process weights derived from MiniMax-H3-Image; use of those weights is governed by the
+MiniMax-H3-Image Community License Agreement (LICENSE-MINIMAX-H3-IMAGE), including its territorial
+restriction (no use in the EU, the UK, the US and the Republic of Korea) and its Acceptable Use Policy.

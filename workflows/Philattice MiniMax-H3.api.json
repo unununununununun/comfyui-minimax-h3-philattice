@@ -1,0 +1,28 @@
+{
+  "1": {
+    "class_type": "MiniMaxH3MLXSampler",
+    "inputs": {
+      "prompt": "a red fox sitting in a snowy pine forest at sunrise, photorealistic",
+      "seed": 77,
+      "aspect": "1:1  1024x1024",
+      "width": 1024,
+      "height": 1024,
+      "steps": 6,
+      "mode": "int8",
+      "cashback": true,
+      "weights": "Standard (7.5 bpw, 4+3)",
+      "qkv_shared": true,
+      "batch_count": 1
+    }
+  },
+  "2": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "1",
+        0
+      ],
+      "filename_prefix": "h3mlx_fox"
+    }
+  }
+}
