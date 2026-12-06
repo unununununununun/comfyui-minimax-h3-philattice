@@ -4,7 +4,7 @@
 
 **Powered by MiniMax-H3-Image**
 
-A ComfyUI custom node that runs [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) on a **16 GB
+A ComfyUI custom node that runs [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) (33.1B-parameter DiT, ~20B weights after AdaLN folding) on a **16 GB
 Apple-silicon Mac**. The DiT is stored in Philattice's packed format (two additive streams), streamed from disk block by block,
 unpacked on the GPU and run in int8 (W8A8) with MLX. A 1024×1024 image takes about 34 s end-to-end on a MacBook Air M5.
 
