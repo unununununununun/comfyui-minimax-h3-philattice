@@ -68,7 +68,46 @@ Manual layout (if you prefer to download yourself) under `H3_MODELS_DIR`: `pack/
 
 `prompt`, `seed`, `aspect` (presets ≈1 MP or `custom`), `width`, `height` (multiples of 16, 256–2048), `steps` (fixed at 6, H3's distilled
 schedule), `mode` (`int8` W8A8 or `bf16`), `cashback` (decode both weight streams, or the primary stream only),
-`weights` (**Standard / Light / Compact**), `qkv_shared`, `batch_count` (1–8, consecutive seeds). Output: `IMAGE`.
+`weights` (**Standard / Light / Compact**), `qkv_shared`, `batch_count` (1–8, consecutive seeds),
+`kernels` (`standard` default, or `msl`; see [MSL kernels](#msl-kernels-apple-silicon-int8)). Output: `IMAGE`.
+
+## MSL kernels (Apple Silicon, int8)
+
+**MSL kernels** are an optional, faster kernel set for the DiT, chosen with the node's `kernels` input (`standard` | `msl`).
+`standard` is the default and is exactly the code path of the previous release. `msl` makes two changes. First, the adaLN
+modulation of each token is selected by token type (image or text) inside the compiled norm and residual kernels, instead of
+gathering a full per-token modulation tensor. Second, a fused Metal kernel computes the Hadamard-256 transform, the absmax and
+the int8 quantization of the activations in one pass (for the down projection it also fuses SwiGLU), and feeds the int8 GEMM.
+Both changes only reorder or fuse existing arithmetic, so `msl` produces **the same image as `standard`, bit for bit**
+(checked for all 14 images of the benchmark below).
+
+**How to enable:** set `kernels` to `msl` in the *Philattice · MiniMax-H3 Sampler (MLX)* node. The bundled workflows keep
+`standard`. If `kernels=msl` is combined with `mode=bf16`, the node prints a message and runs `standard` for that run.
+The MSL block also needs `qkv_shared=True` (the default).
+
+**Speed** (MacBook Air M5, 16 GB, laptop resting on ice, swap below 1 GB, 6 steps, seed 42, int8, Standard pack; `standard` and
+`msl` runs interleaved with rest pauses between runs):
+
+| Case | DiT, standard | DiT, msl | DiT faster | Total, standard | Total, msl | Total faster |
+|---|---|---|---|---|---|---|
+| 1024² teapot (3 + 3 runs) | 25.5 ± 0.4 s | 20.7 ± 1.2 s | 19 % | 27.6 s | 23.0 s | 17 % |
+| 2048² teapot (2 + 2 runs) | 95.3 ± 0.2 s | 78.8 ± 0.2 s | 17 % | 102.1 s | 85.6 s | 16 % |
+| 1024² portrait (1 + 1 run) | 25.3 s | 20.1 s | 21 % | 27.3 s | 22.1 s | 19 % |
+| 1024² product + text (1 + 1 run) | 25.3 s | 19.9 s | 21 % | 27.3 s | 22.0 s | 19 % |
+
+"Total" is the node-reported time of one image. In this benchmark the prompt embedding came from the cache (text stage about
+0.1 s), so these totals are lower than the 33.8 s / 107.2 s in the tables below, which were measured with the text-embedding
+cache off. Only compare `standard` with `msl` within this table.
+
+**Limitations**
+- `msl` works only in `mode=int8` on Apple silicon with MLX. It is not implemented for the bf16 path.
+- Measured on one machine (M5 Air, 16 GB), one seed and three prompts. Other Macs have not been measured.
+- `msl` speeds up the computation; it does not change the weights or the image.
+
+**Heat and power limits on fanless Macs.** Without ice, the MacBook Air hits a platform power cap set by the system
+controller after roughly 0.5–2.5 minutes of sustained load. This lowers the GPU clock and slows both `standard` and `msl`.
+`msl` stays faster, but by less (about 11 % under a hard cap in our measurements). On ice the cap did not trigger. The cap
+seems to follow the temperature of the chassis rather than the die temperature shown by sensors.
 
 ## Weight variants
 

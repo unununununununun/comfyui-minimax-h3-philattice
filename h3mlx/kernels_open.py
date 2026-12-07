@@ -54,6 +54,17 @@ _K = mx.fast.metal_kernel(name="w8a8_gemm", input_names=["xq", "wq", "xs", "ws"]
                           output_names=["y"], header=_GEMM_HEADER, source=_GEMM_BODY)
 BK = int(os.environ.get("BK", "128"))
 
+# "msl" kernels (node widget kernels=msl, or PHI_ACTQ=1): fused Hadamard+absmax+int8 activation quant
+# (h3mlx/actq_kernel.py). Output is bit-identical to rot_quant; set per run by nodes.py.
+ACTQ = os.environ.get("PHI_ACTQ", "0") == "1"
+
+
+def _aq(x2):
+    if ACTQ and x2.shape[1] % 256 == 0:
+        from .actq_kernel import actq
+        return actq(x2)
+    return rot_quant(x2)
+
 
 def gemm(xq, wq, xs, ws, bm=64, bn=128, bk=BK):
     M, N = xq.shape[0], wq.shape[0]
@@ -83,7 +94,7 @@ def lin(x, wt):
     shp = x.shape
     x2 = x.reshape(-1, shp[-1])
     if isinstance(wt, tuple):            # (int8 weight, per-row scale) -> W8A8 GEMM
-        xq, xs = rot_quant(x2)
+        xq, xs = _aq(x2)
         y = gemm(xq, wt[0], xs, wt[1], *_tile(x2.shape[0], wt[0].shape[0], x2.shape[1]))
     else:
         y = x2 @ wt.T
@@ -131,6 +142,17 @@ def _modnorm(x, nw, sc, sh, eps):
 
 
 @mx.compile
+def _modnorm_sel(x, nw, tab_sc, tab_sh, isimg, eps):
+    sc = mx.where(isimg, tab_sc[0], tab_sc[1]); sh = mx.where(isimg, tab_sh[0], tab_sh[1])
+    return mx.fast.rms_norm(x, nw.astype(x.dtype), eps) * (1.0 + sc) + sh
+
+
+@mx.compile
+def _resid_sel(x, tab_g, isimg, y):
+    return x + mx.where(isimg, tab_g[0], tab_g[1]) * y
+
+
+@mx.compile
 def _qkprep(t, nw, cos, sin, eps):
     return rope_bf16(mx.fast.rms_norm(t, nw.astype(t.dtype), eps), cos, sin).swapaxes(1, 2)
 
@@ -149,6 +171,8 @@ def _resid(x, g, y):
 def _dit_block_fused(x, w, mod, cos, sin, eps, eps_qk, heads, dim):
     """Same ops and order as the reference block below (bit-identical output), with the elementwise
     chains (norm+modulation, q/k norm+RoPE, SwiGLU, gated residual) fused by mx.compile."""
+    if isinstance(mod, tuple) and mod[0] == "sel":
+        return _dit_block_sel(x, w, mod[1], mod[2], cos, sin, eps, eps_qk, heads, dim)
     sm, scm, gm, sf, scf, gf = mod
     B, S, Hd = x.shape
     nh = _modnorm(x, w["n1"], scm, sm, eps)
@@ -159,6 +183,29 @@ def _dit_block_fused(x, w, mod, cos, sin, eps, eps_qk, heads, dim):
     x = _resid(x, gm, lin(o.swapaxes(1, 2).reshape(B, S, heads * dim), w["o"]))
     nh = _modnorm(x, w["n2"], scf, sf, eps)
     return _resid(x, gf, lin(_swiglu(lin(nh, w["up"])), w["down"]))
+
+
+def _dit_block_sel(x, w, tab, isimg, cos, sin, eps, eps_qk, heads, dim):
+    """'msl' block: same math as _dit_block_fused (bit-identical output), but the 6 modulation vectors are picked
+    per token type (image row 0 / text row 1 of the baked table) inside the compiled elementwise kernels instead of a
+    materialised per-token gather, and (ACTQ) the activation quant + SwiGLU run as one fused Metal kernel."""
+    B, S, Hd = x.shape
+    nh = _modnorm_sel(x, w["n1"], tab[1], tab[0], isimg, eps)
+    xq, xs = _aq(nh.reshape(-1, Hd))
+    q, k, v = (gemm(xq, w[n][0], xs, w[n][1]).reshape(B, S, heads, dim) for n in ("q", "k", "v"))
+    q, k = _qkprep(q, w["nq"], cos, sin, eps_qk), _qkprep(k, w["nk"], cos, sin, eps_qk)
+    o = mx.fast.scaled_dot_product_attention(q, k, v.swapaxes(1, 2), scale=dim ** -0.5)
+    x = _resid_sel(x, tab[2], isimg, lin(o.swapaxes(1, 2).reshape(B, S, heads * dim), w["o"]))
+    nh = _modnorm_sel(x, w["n2"], tab[4], tab[3], isimg, eps)
+    u = lin(nh, w["up"])
+    if ACTQ and (u.shape[-1] // 2) % 256 == 0:
+        from .actq_kernel import actq
+        u2 = u.reshape(-1, u.shape[-1]); Kd = u2.shape[1] // 2
+        dq, ds = actq(u2, swiglu=True)
+        y = gemm(dq, w["down"][0], ds, w["down"][1], *_tile(u2.shape[0], w["down"][0].shape[0], Kd)).reshape(B, S, -1)
+    else:
+        y = lin(_swiglu(u), w["down"])
+    return _resid_sel(x, tab[5], isimg, y)
 
 
 def dit_block(x, w, mod, cos, sin, eps, eps_qk, heads, dim):

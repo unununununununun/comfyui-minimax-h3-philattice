@@ -177,6 +177,9 @@ def _resident_ok():
 
 
 RESIDENT = False
+# 'msl' kernels (node widget kernels=msl, or PHI_ADALN_SEL=1): pick adaLN modulation per token type instead of a
+# per-token gather. Bit-identical output; set per run by nodes.py.
+ADALN_SEL = os.environ.get("PHI_ADALN_SEL", "0") == "1"
 
 
 def refiner(enc_bits, S, cb1, cb2, cashback=True):
@@ -219,6 +222,9 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
     pos, tags, ti, ii = L.packed_sequence(n_text, hh, hw, S["patch"])
     cosn, sinn = L.rope(pos); cos = mx.array(cosn).astype(mx.bfloat16); sin = mx.array(sinn).astype(mx.bfloat16)
     tags_mx = mx.array(tags.astype(np.int32))
+    isimg = mx.array((tags == L.TAG_IMAGE)[:, None])   # 'msl' kernels: per-token type mask
+    # the 'msl' block exists only for the fused int8 path (same conditions as kernels_open.dit_block's fused branch)
+    fused_ok = mode == "int8" and qkv_shared and os.environ.get("PHI_FUSED", "1") == "1"
     shape = (1, S["in_ch"], 1, hh, hw)
     noise = L.draw_noise(shape, seed); latents = L.patchify(noise, S["patch"])[None]
     sig = torch.from_numpy(L.sigmas()); H = S["H"]
@@ -250,8 +256,12 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
             for j in range(1, depth + 1):   # read ahead, wrapping into the next step's first blocks
                 if i + j < nb: pf.start(PACK / f"block_{i+j:03d}.pt")
                 elif k + 1 < nsteps: pf.start(PACK / f"block_{i+j-nb:03d}.pt")
-            m = baked[step].reshape(6, 3, H)[:, tags_mx, :]
-            h = K.dit_block(h, w, [m[j] for j in range(6)], cos, sin, S["eps"], S["eps_qk"], S["HEADS"], S["DIM"])
+            if ADALN_SEL and fused_ok:
+                tb = baked[step].reshape(6, 3, H)
+                h = K.dit_block(h, w, ("sel", [tb[j] for j in range(6)], isimg), cos, sin, S["eps"], S["eps_qk"], S["HEADS"], S["DIM"])
+            else:
+                m = baked[step].reshape(6, 3, H)[:, tags_mx, :]
+                h = K.dit_block(h, w, [m[j] for j in range(6)], cos, sin, S["eps"], S["eps_qk"], S["HEADS"], S["DIM"])
             mx.async_eval(h)
         normed = K.rms_norm(h, S["norm_out_w"], S["eps"]).astype(mx.float32)
         bn = S["norm_out_baked"][step].astype(mx.float32)

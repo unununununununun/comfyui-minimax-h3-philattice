@@ -43,7 +43,8 @@
         true,
         "Standard (7.5 bpw, 4+3)",
         true,
-        1
+        1,
+        "standard"
       ],
       "title": "Philattice \u00b7 MiniMax-H3 (MLX)",
       "color": "#1f3a5f",

@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-minimax-h3-philattice"
 description = "Philattice · MiniMax-H3 (MLX): run MiniMax-H3-Image on a 16 GB Apple-silicon Mac (precompiled decoder, weights from Hugging Face)."
-version = "0.1.0"
+version = "0.3.0"
 license = { file = "LICENSE" }
 readme = "README.md"
 authors = [{ name = "Kiryl Zmitrovich" }]

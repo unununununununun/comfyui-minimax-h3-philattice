@@ -30,6 +30,9 @@ WEIGHTS = {
 }
 WEIGHTS_DEFAULT = "Standard (7.5 bpw, 4+3)"
 
+# Kernel set, chosen per run. "standard" = exactly the shipped code path.
+KERNELS = ["standard", "msl"]
+
 
 def _pack_ok(d):
     return d.is_dir() and (d / "block_000.pt").exists() and (d / "codebooks.pt").exists()
@@ -93,6 +96,9 @@ class MiniMaxH3MLXSampler:
                 "qkv_shared": ("BOOLEAN", {"default": True}),    # share q/k/v activation quant (int8 only)
                 "batch_count": ("INT", {"default": 1, "min": 1, "max": 8,
                                 "tooltip": "Generate N images with consecutive seeds (seed, seed+1, …) in one run."}),
+                "kernels": (KERNELS, {"default": "standard",
+                            "tooltip": "standard = shipped kernels. msl = adaLN select + fused Hadamard/int8 activation-quant "
+                                       "Metal kernel (int8 mode only). Same image bit-for-bit, ~17-21% faster DiT on an M5 Air."}),
             }
         }
 
@@ -103,7 +109,7 @@ class MiniMaxH3MLXSampler:
     OUTPUT_NODE = True
 
     def generate(self, prompt, seed, width, height, steps, mode, cashback, qkv_shared,
-                 weights=WEIGHTS_DEFAULT, aspect="custom", batch_count=1, pack=None):
+                 weights=WEIGHTS_DEFAULT, aspect="custom", batch_count=1, pack=None, kernels="standard"):
         from .safety import check as _safety_check
         _safety_check(prompt)
         import numpy as np, torch
@@ -127,6 +133,23 @@ class MiniMaxH3MLXSampler:
             print("[h3mlx]", m, flush=True)
             if pbar is not None and (m.startswith("pre-DiT") or m.startswith("step ")):
                 pbar.update(1); done["k"] += 1
+        from . import kernels_open as K
+        msl = kernels == "msl"
+        if msl and mode != "int8":
+            print("[h3mlx] kernels=msl needs mode=int8; using standard kernels for this run", flush=True)
+            msl = False
+        prev = (P.ADALN_SEL, K.ACTQ)
+        P.ADALN_SEL, K.ACTQ = msl, msl
+        print(f"[h3mlx] kernels: {'msl' if msl else 'standard'}", flush=True)
+        try:
+            return self._run(prompt, seed, width, height, mode, cashback, qkv_shared, pack_dir, n, pbar, done, _log,
+                             "msl" if msl else "standard")
+        finally:
+            P.ADALN_SEL, K.ACTQ = prev
+
+    def _run(self, prompt, seed, width, height, mode, cashback, qkv_shared, pack_dir, n, pbar, done, _log, kern):
+        import numpy as np, torch
+        from . import pipeline as P
         frames, times = [], []
         for i in range(n):
             s = int(seed) + i
@@ -135,13 +158,14 @@ class MiniMaxH3MLXSampler:
                              qkv_shared=bool(qkv_shared), decode=True, log=_log)
             frames.append(torch.from_numpy(np.asarray(out["image"], dtype=np.float32)))
             times.append(out["total_s"])
-            print(f"[h3mlx] image {i+1}/{n} seed {s}: {out['total_s']:.1f}s "
+            print(f"[h3mlx] image {i+1}/{n} seed {s} kernels={kern}: {out['total_s']:.1f}s "
                   f"(DiT {out['dit_s']:.1f}s, decode {out.get('decode_s',0):.1f}s)")
             try:
                 import json as _j, time as _t
                 with open(HISTORY, "a") as _f:
                     rec = {"t": _t.strftime("%Y-%m-%d %H:%M:%S"), "prompt": prompt, "seed": s,
-                           "w": width, "h": height, "mode": mode, "weights": pack_dir.name, "time_s": round(out["total_s"], 1)}
+                           "w": width, "h": height, "mode": mode, "weights": pack_dir.name, "time_s": round(out["total_s"], 1),
+                           "kernels": kern}
                     if n > 1:
                         rec["batch"] = f"{i+1}/{n}"
                     _f.write(_j.dumps(rec, ensure_ascii=False) + "\n")
