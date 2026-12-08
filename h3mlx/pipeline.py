@@ -189,6 +189,7 @@ PIN_RESERVE_GB = float(os.environ.get("PHI_PIN_RESERVE_GB", "2.0"))        # alw
 PIN_SWAP_FACTOR = float(os.environ.get("PHI_PIN_SWAP_FACTOR", "0.15"))    # GB of budget given up per GB of swap in use
 PIN_MAX = int(os.environ.get("PHI_PIN_MAX", "14"))                         # hard cap for auto (about 5 GB)
 PIN_MAX_TOKENS = int(os.environ.get("PHI_PIN_MAX_TOKENS", "1400"))         # auto: no pinning for bigger canvases (GPU-bound)
+PIN_SWAP_MAX_GB = float(os.environ.get("PHI_PIN_SWAP_MAX_GB", "4.0"))      # auto: no pinning (and release) while swap in use is this high
 PIN_SWAP_GUARD_GB = float(os.environ.get("PHI_PIN_SWAP_GUARD_GB", "1.5"))  # release if swap grows by this much in a run
 
 
@@ -256,7 +257,8 @@ def plan_pins(pin_blocks, nb, n_tokens, log=lambda *_: None):
             "budget_gb": round(budget, 2), "block_gb": round(blk_gb, 3), "n_mem": n_mem}
     if mode == "auto":
         n = n_mem
-        if n_tokens > PIN_MAX_TOKENS: n = 0       # large canvas: GPU-bound, pinning cannot help
+        if swap >= PIN_SWAP_MAX_GB: n = 0          # system already swapping heavily: give the memory back
+        elif n_tokens > PIN_MAX_TOKENS: n = 0       # large canvas: GPU-bound, pinning cannot help
         elif n < 2: n = 0
         elif abs(n - len(cur)) <= 1 and cur: n = len(cur)   # hysteresis: do not churn for +-1 block
     else:
