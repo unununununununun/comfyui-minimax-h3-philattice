@@ -239,6 +239,27 @@ def release_pinned(reason="", log=None):
     return n
 
 
+PIN_IDLE_S = float(os.environ.get("PHI_PIN_IDLE_S", "300"))   # pinned blocks are released after this many idle seconds
+_pin_timer = None
+
+
+def _disarm_pin_timer():
+    global _pin_timer
+    if _pin_timer is not None:
+        _pin_timer.cancel(); _pin_timer = None
+
+
+def _arm_pin_timer():
+    """Release pinned blocks if no run starts within PIN_IDLE_S, so an idle ComfyUI does not hold ~5 GB."""
+    global _pin_timer
+    _disarm_pin_timer()
+    if PIN_IDLE_S <= 0 or not _PIN:
+        return
+    _pin_timer = threading.Timer(PIN_IDLE_S, lambda: release_pinned(f"idle {PIN_IDLE_S:.0f} s", lambda m: print("[h3mlx]", m, flush=True)))
+    _pin_timer.daemon = True
+    _pin_timer.start()
+
+
 def plan_pins(pin_blocks, nb, n_tokens, log=lambda *_: None):
     """pin_blocks: 'auto' | 'off' | int. Returns the set of block indices to keep resident for this run."""
     env = os.environ.get("PHI_PIN_BLOCKS", "").strip()
@@ -289,6 +310,7 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
     t0 = time.perf_counter()
     dev = torch.device("mps")
     global PACK, SCALES, RESIDENT
+    _disarm_pin_timer()
     RESIDENT = _resident_ok()
     if not pack and PHI_PACK:
         pack = PHI_PACK if os.path.isabs(PHI_PACK) else str(MODELS / PHI_PACK)
@@ -403,4 +425,5 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
         out["decode_s"] = time.perf_counter() - tdec
         log(f"VAE: load {tload:.2f}s, decode {out['decode_s'] - tload:.2f}s ({vae_dtype})")
     out["total_s"] = time.perf_counter() - t0
+    _arm_pin_timer()
     return out
