@@ -109,6 +109,27 @@ controller after roughly 0.5–2.5 minutes of sustained load. This lowers the GP
 `msl` stays faster, but by less (about 11 % under a hard cap in our measurements). On ice the cap did not trigger. The cap
 seems to follow the temperature of the chassis rather than the die temperature shown by sensors.
 
+**How it was measured**
+
+This fanless MacBook Air hits an SMC power cap under sustained load, which lowers the GPU clock. In earlier runs that were
+not interleaved, the speedup looked like 24–25 %, biased because the mode that ran later was already under the cap. So the
+benchmark above interleaves `standard` and `msl` runs, with the laptop on ice, where the cap did not trigger. Measured result:
+**~17–21 % faster DiT, ~16 % end-to-end, bit-identical output**, int8 only, on one machine.
+
+![DiT time, standard vs msl, interleaved iced benchmark](assets/telemetry/fig4_iced_interleaved_dit_bars.png)
+
+*DiT time, `standard` vs `msl`, in the interleaved iced benchmark (14 runs). `msl` is 17–21 % faster in the DiT.*
+
+![Telemetry timeline of the iced interleaved session](assets/telemetry/fig4_iced_interleaved_timeline.png)
+
+*Telemetry of the same session. The SMC power target (dashed line, bottom panel) stays at 65 for the whole session,
+so the power cap did not trigger.*
+
+![SMC power target, iced vs warm sessions](assets/telemetry/fig3_power_target_compare.png)
+
+*SMC platform power target (xPPT) in iced and warm sessions. On ice it stays at 65; without ice, under sustained load,
+it drops from 65 to about 20 and then to about 12.*
+
 ## Weight variants
 
 | | Standard | Light | Compact |
