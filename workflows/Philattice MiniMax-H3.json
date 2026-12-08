@@ -44,9 +44,10 @@
         "Standard (7.5 bpw, 4+3)",
         true,
         1,
-        "standard"
+        "standard",
+        "auto"
       ],
-      "title": "Philattice \u00b7 MiniMax-H3 (MLX)",
+      "title": "Philattice · MiniMax-H3 (MLX)",
       "color": "#1f3a5f",
       "bgcolor": "#16263d"
     },
@@ -93,7 +94,7 @@
   ],
   "groups": [
     {
-      "title": "Philattice \u00b7 MiniMax-H3 (MLX)",
+      "title": "Philattice · MiniMax-H3 (MLX)",
       "bounding": [
         20,
         20,

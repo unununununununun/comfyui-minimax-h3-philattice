@@ -13,7 +13,8 @@
       "weights": "Standard (7.5 bpw, 4+3)",
       "qkv_shared": true,
       "batch_count": 1,
-      "kernels": "standard"
+      "kernels": "standard",
+      "pin_blocks": "auto"
     }
   },
   "2": {
