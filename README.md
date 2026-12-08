@@ -97,7 +97,22 @@ The MSL block also needs `qkv_shared=True` (the default).
 
 "Total" is the node-reported time of one image. In this benchmark the prompt embedding came from the cache (text stage about
 0.1 s), so these totals are lower than the 33.8 s / 107.2 s in the tables below, which were measured with the text-embedding
-cache off. Only compare `standard` with `msl` within this table.
+cache off. Only compare `standard` with `msl` within this table. Scope: 1024² and 2048² on ice; see the resolution note below for 768².
+
+**Resolution matters: `msl` helps only when the GPU is the bottleneck.** Every DiT step streams the whole ~18 GB of packed
+weights from the SSD (about 3.1 s per step on the M5 Air, measured with plain file reads). `msl` cuts the GPU compute by
+about 15–20 % at every size we tried (512–1280 px, weights already in RAM), but the step time is the larger of "read the
+weights" and "compute", so the saving only shows once compute is longer than the read. On this Mac that is roughly
+**900–950 px and above** (an estimate from those measurements, not a separate benchmark per size). Below that, `standard`
+and `msl` take the same time. Measured in one same-day, interleaved session without ice (laptop on AC, power cap never
+engaged, all images bit-identical):
+
+| Size | DiT, standard | DiT, msl | Note |
+|---|---|---|---|
+| 768² (4 + 3 runs) | 18.72 ± 0.04 s | 18.78 ± 0.03 s | equal; one extra `msl` run (not counted) had three slow steps while the GPU was waiting |
+| 1024² (2 + 2 runs, same session) | 26.17 ± 0.13 s | 20.49 ± 0.04 s | `msl` about 28 % faster |
+
+The 17–21 % figures in the iced tables above are for **1024² and 2048² only**; they are not a general number for all sizes.
 
 **Limitations**
 - `msl` works only in `mode=int8` on Apple silicon with MLX. It is not implemented for the bf16 path.
@@ -114,11 +129,11 @@ seems to follow the temperature of the chassis rather than the die temperature s
 This fanless MacBook Air hits an SMC power cap under sustained load, which lowers the GPU clock. In earlier runs that were
 not interleaved, the speedup looked like 24–25 %, biased because the mode that ran later was already under the cap. So the
 benchmark above interleaves `standard` and `msl` runs, with the laptop on ice, where the cap did not trigger. Measured result:
-**~17–21 % faster DiT, ~16 % end-to-end, bit-identical output**, int8 only, on one machine.
+**~17–21 % faster DiT, ~16 % end-to-end at 1024² and 2048², bit-identical output**, int8 only, on one machine.
 
 ![DiT time, standard vs msl, interleaved iced benchmark](assets/telemetry/fig4_iced_interleaved_dit_bars.png)
 
-*DiT time, `standard` vs `msl`, in the interleaved iced benchmark (14 runs). `msl` is 17–21 % faster in the DiT.*
+*DiT time, `standard` vs `msl`, in the interleaved iced benchmark (14 runs). `msl` is 17–21 % faster in the DiT at 1024² and 2048².*
 
 ![Telemetry timeline of the iced interleaved session](assets/telemetry/fig4_iced_interleaved_timeline.png)
 
