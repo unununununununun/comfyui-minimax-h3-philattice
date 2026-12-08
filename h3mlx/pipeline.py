@@ -143,7 +143,7 @@ class _PF:
             res = fut.pop(pt).result()
         else:
             res = self._host(pt)
-        if RESIDENT and pt not in self.resident:
+        if (RESIDENT or _block_index(pt) in _PIN) and pt not in self.resident:
             self.resident[pt] = res
         lin, small, baked = res
         w = {k: v.view(mx.bfloat16) for k, v in small.items()}
@@ -177,6 +177,94 @@ def _resident_ok():
 
 
 RESIDENT = False
+
+# ---- partial residency ("block pinning") --------------------------------------------------------------------
+# Every DiT step streams all packed blocks (~18 GB for Standard) from the SSD. On a 16 GB Mac that read takes ~3.1 s
+# per step and, below ~900 px, is longer than the GPU work, so the step time is set by the SSD. Keeping a few evenly
+# spaced packed blocks in RAM between steps and runs removes that share of the reads. Output is unchanged (the same
+# packed bytes are used). The number of pinned blocks is chosen from the memory that is really free, with a safety
+# margin, a hard cap, and a watchdog that releases everything if swap starts to grow during a run.
+_PIN = set()                       # block indices (of the current PACK) that are kept resident
+PIN_RESERVE_GB = float(os.environ.get("PHI_PIN_RESERVE_GB", "2.0"))        # always left free for the rest of the system
+PIN_SWAP_FACTOR = float(os.environ.get("PHI_PIN_SWAP_FACTOR", "0.15"))    # GB of budget given up per GB of swap in use
+PIN_MAX = int(os.environ.get("PHI_PIN_MAX", "14"))                         # hard cap for auto (about 5 GB)
+PIN_MAX_TOKENS = int(os.environ.get("PHI_PIN_MAX_TOKENS", "1400"))         # auto: no pinning for bigger canvases (GPU-bound)
+PIN_SWAP_GUARD_GB = float(os.environ.get("PHI_PIN_SWAP_GUARD_GB", "1.5"))  # release if swap grows by this much in a run
+
+
+def _block_index(pt):
+    try:
+        stem = Path(pt).stem
+        return int(stem.split("_")[1]) if stem.startswith("block_") else -1
+    except Exception:
+        return -1
+
+
+def _swap_used_gb():
+    """Swap currently in use (GB) from `sysctl vm.swapusage`; 0 if unknown."""
+    try:
+        import subprocess, re
+        out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=2).stdout
+        return float(re.search(r"used = ([0-9.]+)M", out).group(1)) / 1024.0
+    except Exception:
+        return 0.0
+
+
+def _pin_order(nb):
+    """Block indices ordered so that every prefix is spread evenly over the stack (bit-reversal order), so growing or
+    shrinking the pin count only adds or drops blocks and never reshuffles the ones already resident."""
+    bits = max(1, (nb - 1).bit_length())
+    rev = lambda i: int(format(i, f"0{bits}b")[::-1], 2)
+    return sorted(range(nb), key=lambda i: (rev(i), i))
+
+
+def _res_gb(pack_dir, idxs):
+    tot = 0
+    for i in idxs:
+        for f in (Path(pack_dir) / f"block_{i:03d}.pt", Path(str(SCALES)) / f"block_{i:03d}.npz"):
+            try: tot += f.stat().st_size
+            except OSError: pass
+    return tot / 1e9
+
+
+def release_pinned(reason="", log=None):
+    """Drop every resident packed block (pinned or not) and hand the memory back."""
+    n = len(_PF.resident)
+    _PF.resident.clear(); _PIN.clear()
+    try: mx.clear_cache()
+    except Exception: pass
+    if n and log is not None:
+        log(f"pin: released {n} resident blocks{(' (' + reason + ')') if reason else ''}")
+    return n
+
+
+def plan_pins(pin_blocks, nb, n_tokens, log=lambda *_: None):
+    """pin_blocks: 'auto' | 'off' | int. Returns the set of block indices to keep resident for this run."""
+    env = os.environ.get("PHI_PIN_BLOCKS", "").strip()
+    if env: pin_blocks = env                      # developer override
+    mode = str(pin_blocks).strip().lower()
+    if RESIDENT or mode in ("off", "0", "none", ""):
+        return set(), {"mode": "off" if not RESIDENT else "full-resident"}
+    order = _pin_order(nb)
+    cur = {i for i in _PIN if (PACK / f"block_{i:03d}.pt") in _PF.resident}
+    own_gb = _res_gb(PACK, cur)
+    avail, swap = _avail_gb(), _swap_used_gb()
+    blk_gb = _res_gb(PACK, [0, nb // 2, nb - 1]) / 3 or 0.35
+    budget = avail + own_gb - PIN_RESERVE_GB - PIN_SWAP_FACTOR * swap          # own pinned blocks count as available
+    n_mem = max(0, min(PIN_MAX, int(budget / blk_gb)))
+    info = {"mode": mode, "avail_gb": round(avail, 2), "own_gb": round(own_gb, 2), "swap_gb": round(swap, 2),
+            "budget_gb": round(budget, 2), "block_gb": round(blk_gb, 3), "n_mem": n_mem}
+    if mode == "auto":
+        n = n_mem
+        if n_tokens > PIN_MAX_TOKENS: n = 0       # large canvas: GPU-bound, pinning cannot help
+        elif n < 2: n = 0
+        elif abs(n - len(cur)) <= 1 and cur: n = len(cur)   # hysteresis: do not churn for +-1 block
+    else:
+        try: n = max(0, min(nb, int(mode)))
+        except ValueError: raise ValueError(f"pin_blocks must be auto, off or an integer (got {pin_blocks!r})")
+        if n > n_mem: log(f"pin: WARNING {n} blocks requested, memory suggests at most {n_mem}; swapping is possible")
+    info["n"] = n
+    return set(order[:n]), info
 # 'msl' kernels (node widget kernels=msl, or PHI_ADALN_SEL=1): pick adaLN modulation per token type instead of a
 # per-token gather. Bit-identical output; set per run by nodes.py.
 ADALN_SEL = os.environ.get("PHI_ADALN_SEL", "0") == "1"
@@ -193,19 +281,21 @@ def refiner(enc_bits, S, cb1, cb2, cashback=True):
 
 
 def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_shared=True,
-             decode=True, log=lambda *_: None, hh=None):
+             decode=True, log=lambda *_: None, hh=None, pin_blocks="auto"):
     """hw = latent width (px/16); hh = latent height (px/16), defaults to hw (square canvas)."""
     hh = hw if hh is None else hh
     t0 = time.perf_counter()
     dev = torch.device("mps")
     global PACK, SCALES, RESIDENT
     RESIDENT = _resident_ok()
-    if not RESIDENT:
-        _PF.resident.clear()
     if not pack and PHI_PACK:
         pack = PHI_PACK if os.path.isabs(PHI_PACK) else str(MODELS / PHI_PACK)
     if pack:
         PACK = Path(pack); SCALES = Path(str(pack) + "_w8scales") if not (Path(pack).name == "pack") else SCALES0
+    # residency bookkeeping: never keep blocks of another pack (no double residency), then apply the pin plan
+    for _k in [k for k in _PF.resident if Path(k).parent != PACK]:
+        del _PF.resident[_k]
+    pins, pin_info = set(), {}
     os.environ["QKV_SHARED"] = "1" if qkv_shared else "0"
     R = {}
     def vae_job(): R["vae"] = E.load_vae(MODELS / "base", "mps")
@@ -239,7 +329,16 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
         vt = threading.Thread(target=_vae_cpu, daemon=True)
     if decode and vae_parallel: vt.start()
     log(f"pre-DiT {time.perf_counter()-t0:.2f}s (since start {time.perf_counter()-t0:.2f}s)")
-    pf = _PF(cb1, cb2, mode, cashback); nb = S["n_layers"]; tdit = time.perf_counter()
+    nb = S["n_layers"]
+    pins, pin_info = plan_pins(pin_blocks, nb, len(tags), log)
+    for _k in [k for k in _PF.resident if _block_index(k) not in pins and not RESIDENT]:
+        del _PF.resident[_k]                       # dropped pins (smaller N, off) are released here
+    _PIN.clear(); _PIN.update(pins)
+    if pins or pin_info.get("mode") not in (None, "off", "full-resident"):
+        log(f"pin: {len(pins)}/{nb} blocks resident ({_res_gb(PACK, pins):.1f} GB); " +
+            ", ".join(f"{k}={v}" for k, v in pin_info.items() if k != "n"))
+    swap0 = _swap_used_gb()
+    pf = _PF(cb1, cb2, mode, cashback); tdit = time.perf_counter()
     # Experimental: PHI_STEPS="0,2,4,5" runs a subset of the 6 distilled steps (default: all six).
     sidx = [int(s) for s in os.environ.get("PHI_STEPS", ",".join(map(str, range(len(sig) - 1)))).split(",")]
     for k, step in enumerate(sidx):
@@ -272,6 +371,8 @@ def generate(prompt, seed=77, hw=64, mode="int8", cashback=True, pack=None, qkv_
         v = torch.from_numpy(np.array(pred.astype(mx.float32), copy=True))
         latents = (latents.float() + (sig[step] - s_next) * v).to(latents.dtype)
         log(f"step {step}: {time.perf_counter()-ts:.2f}s")
+        if _PIN and str(pin_blocks).strip().lower() == "auto" and _swap_used_gb() - swap0 > PIN_SWAP_GUARD_GB:
+            release_pinned(f"swap grew by {_swap_used_gb() - swap0:.1f} GB during the run", log)
     dit_s = time.perf_counter() - tdit
     il = L.unpatchify(latents.reshape(-1, latents.shape[-1]), shape, S["patch"])
     out = {"latents": il, "dit_s": dit_s, "n_text": n_text}

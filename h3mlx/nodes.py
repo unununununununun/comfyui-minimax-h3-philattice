@@ -32,6 +32,7 @@ WEIGHTS_DEFAULT = "Standard (7.5 bpw, 4+3)"
 
 # Kernel set, chosen per run. "standard" = exactly the shipped code path.
 KERNELS = ["standard", "msl"]
+PIN_CHOICES = ["auto", "off", "4", "8", "12", "16"]   # pin_blocks: auto = sized from free memory; off; or a fixed count
 
 
 def _pack_ok(d):
@@ -98,7 +99,14 @@ class MiniMaxH3MLXSampler:
                                 "tooltip": "Generate N images with consecutive seeds (seed, seed+1, …) in one run."}),
                 "kernels": (KERNELS, {"default": "standard",
                             "tooltip": "standard = shipped kernels. msl = adaLN select + fused Hadamard/int8 activation-quant "
-                                       "Metal kernel (int8 mode only). Same image bit-for-bit, ~17-21% faster DiT on an M5 Air."}),
+                                       "Metal kernel (int8 mode only). Same image bit-for-bit. Gain depends on resolution: ~17-21% faster DiT at 1024²/2048² on an M5 Air, none below ~900 px (SSD-bound)."}),
+            },
+            "optional": {
+                "pin_blocks": (PIN_CHOICES, {"default": "auto",
+                               "tooltip": "Keep some evenly spaced packed DiT blocks in RAM between steps and runs, so each step reads "
+                                          "less from the SSD (most useful below ~900 px). auto = sized from free memory with a safety "
+                                          "margin and released if swap grows; off = shipped behaviour; or a fixed number of blocks "
+                                          "(~0.35 GB each). Same image bit-for-bit."}),
             }
         }
 
@@ -109,7 +117,8 @@ class MiniMaxH3MLXSampler:
     OUTPUT_NODE = True
 
     def generate(self, prompt, seed, width, height, steps, mode, cashback, qkv_shared,
-                 weights=WEIGHTS_DEFAULT, aspect="custom", batch_count=1, pack=None, kernels="standard"):
+                 weights=WEIGHTS_DEFAULT, aspect="custom", batch_count=1, pack=None, kernels="standard",
+                 pin_blocks="auto"):
         from .safety import check as _safety_check
         _safety_check(prompt)
         import numpy as np, torch
@@ -143,11 +152,11 @@ class MiniMaxH3MLXSampler:
         print(f"[h3mlx] kernels: {'msl' if msl else 'standard'}", flush=True)
         try:
             return self._run(prompt, seed, width, height, mode, cashback, qkv_shared, pack_dir, n, pbar, done, _log,
-                             "msl" if msl else "standard")
+                             "msl" if msl else "standard", pin_blocks)
         finally:
             P.ADALN_SEL, K.ACTQ = prev
 
-    def _run(self, prompt, seed, width, height, mode, cashback, qkv_shared, pack_dir, n, pbar, done, _log, kern):
+    def _run(self, prompt, seed, width, height, mode, cashback, qkv_shared, pack_dir, n, pbar, done, _log, kern, pin_blocks="auto"):
         import numpy as np, torch
         from . import pipeline as P
         frames, times = [], []
@@ -155,7 +164,7 @@ class MiniMaxH3MLXSampler:
             s = int(seed) + i
             out = P.generate(prompt, seed=s, hw=width // 16, hh=height // 16, mode=mode,
                              cashback=bool(cashback), pack=str(pack_dir),
-                             qkv_shared=bool(qkv_shared), decode=True, log=_log)
+                             qkv_shared=bool(qkv_shared), decode=True, log=_log, pin_blocks=pin_blocks)
             frames.append(torch.from_numpy(np.asarray(out["image"], dtype=np.float32)))
             times.append(out["total_s"])
             print(f"[h3mlx] image {i+1}/{n} seed {s} kernels={kern}: {out['total_s']:.1f}s "
@@ -165,7 +174,7 @@ class MiniMaxH3MLXSampler:
                 with open(HISTORY, "a") as _f:
                     rec = {"t": _t.strftime("%Y-%m-%d %H:%M:%S"), "prompt": prompt, "seed": s,
                            "w": width, "h": height, "mode": mode, "weights": pack_dir.name, "time_s": round(out["total_s"], 1),
-                           "kernels": kern}
+                           "kernels": kern, "pin_blocks": str(pin_blocks)}
                     if n > 1:
                         rec["batch"] = f"{i+1}/{n}"
                     _f.write(_j.dumps(rec, ensure_ascii=False) + "\n")
@@ -183,6 +192,31 @@ class MiniMaxH3MLXSampler:
             phi_time = " + ".join(f"{x:.1f}" for x in times) + f" = {total:.1f}"
             print(f"[h3mlx] batch of {n} done: {phi_time}s")
         return {"ui": {"phi_time": [phi_time]}, "result": (img,)}
+
+
+def _hook_comfy_unload():
+    """When ComfyUI frees models (the 'Unload Models' / 'Free model and node cache' buttons) also release the pinned DiT blocks."""
+    try:
+        import comfy.model_management as mm
+    except Exception:
+        return
+    if getattr(mm, "_h3_pin_hooked", False) or not hasattr(mm, "unload_all_models"):
+        return
+    orig = mm.unload_all_models
+    def unload_all_models(*a, **k):
+        try:
+            import sys
+            P = sys.modules.get(__package__ + ".pipeline")
+            if P is not None:
+                P.release_pinned("ComfyUI unload models", lambda m: print("[h3mlx]", m, flush=True))
+        except Exception as e:
+            print("[h3mlx] pin release failed:", e, flush=True)
+        return orig(*a, **k)
+    mm.unload_all_models = unload_all_models
+    mm._h3_pin_hooked = True
+
+
+_hook_comfy_unload()
 
 
 NODE_CLASS_MAPPINGS = {"MiniMaxH3MLXSampler": MiniMaxH3MLXSampler}
